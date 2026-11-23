@@ -175,6 +175,31 @@ are the same in every version, so serve them with `Cache-Control: no-cache` (not
   ignores the window title the desktop app sets, and a host that embeds the page reads this title to
   tell which photo a drop opened and whether it is saved (issue #2397).
 
+## WebOS Files
+
+In a WebOS window, **Import photo** copies the selected original from Files
+into the current catalog. Develop edits, ratings and catalog changes stay
+editable. **Save** writes a catalog backup ZIP containing the current
+catalog and its originals to Files. **Save As** selects a destination and
+name. **Open catalog** restores a backup and opens it for editing. The
+editor's import, backup and restore menu actions use the same Files controls.
+
+Files limits each backup or photo to 128 MiB. A catalog that exceeds that
+limit stays in browser storage. The host checks the last saved revision
+before updating a ZIP. A competing edit leaves both the stored revision and
+your current catalog available.
+
+WebOS uses a separate browser library and lock for each workspace. A restored
+catalog replaces the active view and keeps the previous catalog in browser
+storage. Use the standalone page's backup and restore commands for backups
+outside WebOS.
+
+To package the WebOS mount, build the static site with
+`bash packaging/web/package.sh` using the release's pinned Craft fonts and
+the wasm-bindgen CLI version in `Cargo.lock`. Put the static site under
+`native/`, install `apps/web/webos.mjs` as `index.mjs`, and include WebOS's
+binary studio stylesheet as `workspace.css`.
+
 ## Not yet
 
 - **Exports and auto-adjustments run on the main thread** (they need the original's pixels

@@ -762,7 +762,7 @@ fn load_bytes_now(
         let pixels = repair_pixels(&mut raw, &RawOptions::of(&options));
         // single outlier photosites, replaced in the mosaic before anything is developed from it (#1345)
         if options.outliers {
-            let t = std::time::Instant::now();
+            let t = web_time::Instant::now();
             let n = raw.suppress_hot_pixels();
             if lcc_pipeline::profiling() {
                 eprintln!("[profile] raw outliers: {n} photosites replaced in {:.1} ms", t.elapsed().as_secs_f64() * 1e3);

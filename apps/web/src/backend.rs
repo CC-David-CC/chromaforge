@@ -92,22 +92,41 @@ async fn idb_done(tx: &web_sys::IdbTransaction) -> Result<(), String> {
 
 impl Backend {
     /// OPFS if writable from here (unless `prefer_idb`), else IndexedDB.
-    pub async fn open(prefer_idb: bool) -> Result<Backend, String> {
+    pub async fn open(prefer_idb: bool, namespace: Option<&str>) -> Result<Backend, String> {
         if !prefer_idb
             && opfs_writable()
             && let Some(sm) = storage_manager()
         {
-            match JsFuture::from(sm.get_directory()).await {
-                Ok(root) => return Ok(Backend::Opfs(root.unchecked_into())),
-                Err(e) => log::warn!("OPFS unavailable ({}); using IndexedDB", err(e)),
+            match Self::open_opfs(sm, namespace, true).await {
+                Ok(b) => return Ok(b),
+                Err(e) => log::warn!("OPFS unavailable ({e}); using IndexedDB"),
             }
         }
-        Self::open_idb().await
+        Self::open_idb(namespace.unwrap_or(IDB_NAME)).await
     }
 
-    async fn open_idb() -> Result<Backend, String> {
+    /// Join the backend the page opened, including its account directory.
+    pub async fn open_worker(kind: &str, namespace: Option<&str>) -> Result<Backend, String> {
+        if kind == "opfs" {
+            let sm = storage_manager().ok_or("browser storage is unavailable")?;
+            Self::open_opfs(sm, namespace, false).await
+        } else {
+            Self::open_idb(namespace.unwrap_or(IDB_NAME)).await
+        }
+    }
+
+    async fn open_opfs(sm: web_sys::StorageManager, namespace: Option<&str>, create: bool) -> Result<Backend, String> {
+        let root: FileSystemDirectoryHandle = JsFuture::from(sm.get_directory()).await.map_err(err)?.unchecked_into();
+        let Some(name) = namespace else { return Ok(Backend::Opfs(root)) };
+        let opts = FileSystemGetDirectoryOptions::new();
+        opts.set_create(create);
+        let directory = JsFuture::from(root.get_directory_handle_with_options(name, &opts)).await.map_err(err)?;
+        Ok(Backend::Opfs(directory.unchecked_into()))
+    }
+
+    async fn open_idb(name: &str) -> Result<Backend, String> {
         let f = indexed_db().ok_or("no IndexedDB")?;
-        let req = f.open_with_u32(IDB_NAME, 1).map_err(err)?;
+        let req = f.open_with_u32(name, 1).map_err(err)?;
         let upgrade = Closure::<dyn FnMut(web_sys::IdbVersionChangeEvent)>::new(move |e: web_sys::IdbVersionChangeEvent| {
             if let Some(db) = e.target().and_then(|t| t.dyn_into::<web_sys::IdbOpenDbRequest>().ok()).and_then(|r| r.result().ok()) {
                 let db: IdbDatabase = db.unchecked_into();

@@ -39,6 +39,7 @@ pub mod creations;
 pub mod crs;
 pub mod crs_masks;
 pub mod crs_point_color;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod decode_share;
 pub mod demo;
 pub mod denoise;

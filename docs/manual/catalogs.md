@@ -40,8 +40,10 @@ backup folder, how many backups to keep, and whether to test integrity and optim
 - File → Libraries → Back Up Catalog: copy the catalog now and test the copy (`catalog.backup`).
 - File → Libraries → Test Catalog Integrity (`catalog.checkIntegrity`) and Optimize Catalog (`library.compact`);
   Catalog Settings… → Optimise (`catalog.optimize`) rewrites the store and rebuilds its indexes.
-- In the browser version, File → Libraries → Back Up Catalog… / Restore Catalog from Backup… download and restore
-  the whole catalog.
+- In the standalone browser version, File → Libraries → Back Up Catalog… downloads the catalog ZIP.
+  Restore Catalog from Backup… opens a backup.
+- In WebOS, **Save** and **Save As** store the catalog ZIP and originals in Files.
+  **Open catalog** restores an editable ZIP. Each ZIP can be up to 128 MiB.
 
 ## Moving photos between catalogs
 

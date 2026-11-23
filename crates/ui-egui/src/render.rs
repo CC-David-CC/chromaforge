@@ -1378,10 +1378,7 @@ impl Renderer {
         // (an offload keeps its own per-view stage caches; the flag tells it to)
         let job = if slot.is_view() { job.with_stages(self.stages.entry(slot).or_default().clone()) } else { job };
         if self.offload.is_some() {
-            self.seq += 1;
-            self.queue.retain(|q| q.slot != slot);
-            self.queue.push(Queued { slot, priority, seq: self.seq, job });
-            self.dispatch(); // an idle worker starts now rather than next frame
+            self.queue_offload(slot, job, priority);
             return;
         }
         let key = job.key;
@@ -1568,6 +1565,10 @@ impl Renderer {
         self.pending.insert(slot, (job.key, priority));
         job.request_id = lcc_preview::next_tick();
         self.requests.insert(slot, Requested { id: job.request_id, source: Some(job.origin.clone()) });
+        if self.offload.is_some() {
+            self.queue_offload(slot, job, priority);
+            return;
+        }
         let key = job.key;
         let display = self.display.clone();
         self.pool.submit(
@@ -1777,6 +1778,14 @@ impl Renderer {
 
     pub fn queued(&self) -> usize {
         self.pool.queued() + self.queue.len()
+    }
+
+    /// Replace the queued job for this slot and start a job on an idle worker.
+    fn queue_offload(&mut self, slot: Slot, job: RenderJob, priority: u32) {
+        self.seq += 1;
+        self.queue.retain(|q| q.slot != slot);
+        self.queue.push(Queued { slot, priority, seq: self.seq, job });
+        self.dispatch();
     }
 
     /// Hand queued jobs to the offload (best first) while it has room.

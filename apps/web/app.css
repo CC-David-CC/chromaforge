@@ -1,0 +1,13 @@
+:root { color-scheme: dark; }
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #1c1c1c; }
+canvas#app_canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#app_loading {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: #b8b8b8; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; pointer-events: none;
+}
+#app_status { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; overflow: hidden; }
+#app_blocking {
+  position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+  padding: 32px; background: #1c1c1c; color: #e0e0e0;
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; text-align: center; white-space: pre-line;
+}

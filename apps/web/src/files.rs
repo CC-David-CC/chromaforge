@@ -47,6 +47,7 @@ enum Dirty {
 #[derive(Default)]
 struct Mirror {
     files: BTreeMap<String, Vec<u8>>,
+    archive_revision: u64,
     /// Dirty files, least recently modified first.
     dirty: Vec<(String, Dirty)>,
     /// Why the last flush to browser storage failed (quota, eviction…), until one succeeds.
@@ -55,6 +56,9 @@ struct Mirror {
 
 impl Mirror {
     fn mark(&mut self, name: &str, d: Dirty) {
+        if matches!(name, "catalog.snap" | "catalog.log" | "presets.json" | "prefs.json") {
+            self.archive_revision = self.archive_revision.wrapping_add(1);
+        }
         let prev = self.dirty.iter().position(|(n, _)| n == name).map(|i| self.dirty.remove(i).1);
         let d = match (prev, d) {
             // appends after appends keep the original offset; anything else needs a rewrite
@@ -82,6 +86,12 @@ impl Files {
 
     pub fn get(&self, name: &str) -> Option<Vec<u8>> {
         self.lock().files.get(name).cloned()
+    }
+
+    /// Editable catalog state revision used when acknowledging a Files write.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn archive_revision(&self) -> u64 {
+        self.lock().archive_revision
     }
 
     /// Is there a stored entry under `name/` (the mirror's way of holding a folder's files)?
@@ -365,6 +375,24 @@ mod tests {
         for name in [Some("SecurityError"), Some("TypeMismatchError"), Some("NotReadableError"), Some("InvalidStateError"), None] {
             assert!(!is_not_found(name), "{name:?}");
         }
+    }
+
+    #[test]
+    fn archive_revision_survives_flush_and_ignores_view_changes() {
+        let files = Files::default();
+        files.preload("catalog.log", vec![]);
+        let initial = files.archive_revision();
+        files.write("view.json", b"view");
+        assert_eq!(files.archive_revision(), initial);
+
+        files.append("catalog.log", b"edit");
+        let edited = files.archive_revision();
+        assert_ne!(edited, initial);
+        files.take_dirty();
+        assert_eq!(files.archive_revision(), edited);
+
+        files.append("catalog.log", b"later edit");
+        assert_ne!(files.archive_revision(), edited);
     }
 
     #[test]

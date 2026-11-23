@@ -56,14 +56,14 @@ thread_local! {
 /// Entry point of a render worker (called by `worker.js` after instantiating the module).
 /// `store` is the backend kind the page uses ("opfs", "idb" or "memory").
 #[wasm_bindgen]
-pub fn worker_main(store: String) {
+pub fn worker_main(store: String, namespace: Option<String>) {
     eframe::WebLogger::init(log::LevelFilter::Info).ok();
     let scope: web_sys::DedicatedWorkerGlobalScope = js_sys::global().unchecked_into();
     // The main thread sends jobs only after "ready", i.e. once storage is open, and one at a time.
     wasm_bindgen_futures::spawn_local(async move {
         let backend = match store.as_str() {
             "memory" => None,
-            _ => Backend::open(store == "idb").await.map_err(|e| log::warn!("render worker: no storage ({e})")).ok(),
+            _ => Backend::open_worker(&store, namespace.as_deref()).await.map_err(|e| log::warn!("render worker: no storage ({e})")).ok(),
         };
         let s = scope.clone();
         let onmessage = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
@@ -226,13 +226,14 @@ impl Workers {
     /// now: watching it from the start, a clear before the first render request still counts.
     pub fn start(
         n: usize,
-        store: &str,
+        namespace: Option<&str>,
         backend: Option<Backend>,
         index: ThumbIndex,
         cache: &Arc<PreviewCache>,
         budget: u64,
         ctx: egui::Context,
     ) -> Workers {
+        let store = backend.as_ref().map_or("memory", Backend::kind);
         let w = Workers(Rc::new(RefCell::new(Inner {
             preview_generation: CacheWatch::new(cache),
             workers: Vec::new(),
@@ -283,6 +284,9 @@ impl Workers {
             let init = Object::new();
             set(&init, "module", &module);
             set(&init, "store", &store.into());
+            if let Some(namespace) = namespace {
+                set(&init, "namespace", &namespace.into());
+            }
             if let Err(e) = worker.post_message(&init) {
                 log::warn!("render worker {attempt}: {e:?}");
                 // It never joins the list, so it must not answer to the index of the next worker.

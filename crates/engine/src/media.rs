@@ -462,6 +462,8 @@ impl SourceRef {
     /// decode is shared only with jobs for the same content, so a photo reloaded after its file changed never takes
     /// a decode of the old file that is still running or held (review of upstream PR #3569).
     pub fn load_source_of(&self, content: Option<Hash128>) -> Result<DecodedSource, String> {
+        #[cfg(target_arch = "wasm32")]
+        let _ = content;
         let image = match self {
             SourceRef::Loaded(a) => return Ok((**a).clone()),
             SourceRef::Fit { from, max_edge } => {
@@ -483,6 +485,11 @@ impl SourceRef {
             SourceRef::File { path, max_edge, loader, fallback, denoise, options, reduced } => {
                 // (a job that comes while another decodes the same pixels waits for that decode)
                 let decode = || Self::decode_file(path, *max_edge, loader.as_ref(), fallback.as_deref(), denoise.as_ref(), options, reduced.as_ref());
+                // Each browser worker has its own single-threaded WASM instance. Its renderer
+                // keeps its own decoded files and has no native decode lock to wait on.
+                #[cfg(target_arch = "wasm32")]
+                return decode();
+                #[cfg(not(target_arch = "wasm32"))]
                 return match share_key(path, content, *max_edge, loader.as_ref(), fallback.as_deref(), denoise.as_ref(), options, reduced.as_ref()) {
                     Some(key) => {
                         let mut anchors: crate::decode_share::Anchors = Vec::new();
@@ -574,6 +581,7 @@ impl SourceRef {
 /// What a [`SourceRef::File`] decode's pixels depend on, as a key for [`crate::decode_share`]
 /// (the loaders by identity: the session keeps one of each). `None`: not shared (a decode that
 /// makes the photo's denoised picture first, for an export).
+#[cfg(not(target_arch = "wasm32"))]
 fn share_key(
     path: &str,
     content: Option<Hash128>,

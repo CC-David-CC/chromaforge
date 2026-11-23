@@ -24,10 +24,10 @@ const CHINESE_FONT_FILE: &str = "app_zh_hans.otf";
 const CHINESE_FONT_LICENSE_FILE: &str = "OFL-noto-sans-cjk-sc.txt";
 
 /// Files copied from `apps/web/` into the bundle as they are.
-const STATIC_FILES: [&str; 2] = ["index.html", "worker.js"];
+const STATIC_FILES: [&str; 4] = ["index.html", "app.css", "start.js", "worker.js"];
 
 /// Bundle files that get precompressed copies.
-const COMPRESSED: [&str; 4] = ["index.html", "worker.js", "lcc_web.js", "lcc_web_bg.wasm"];
+const COMPRESSED: [&str; 6] = ["index.html", "app.css", "start.js", "worker.js", "lcc_web.js", "lcc_web_bg.wasm"];
 
 /// The Noto face is shipped beside the WASM rather than embedded in it: hosts such as Cloudflare
 /// Pages cap individual files at 25 MiB, while the complete site can contain larger assets.
@@ -110,7 +110,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     let profile = if dev { "dev" } else { WEB_PROFILE };
 
     let mut c = cargo();
-    c.args(["build", "-p", "lcc-web", "--lib", "--target", TARGET, "--profile", profile]);
+    c.args(["build", "--locked", "-p", "lcc-web", "--lib", "--target", TARGET, "--profile", profile]);
     step(c, &format!("cargo build -p lcc-web --target {TARGET} --profile {profile}"))?;
 
     let wasm = target_dir.join(TARGET).join(if dev { "debug" } else { profile }).join("lcc_web.wasm");

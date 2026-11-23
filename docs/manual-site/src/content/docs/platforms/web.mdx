@@ -7,7 +7,7 @@ sidebar:
 
 import { Aside } from '@astrojs/starlight/components';
 
-The same interface compiled to WebAssembly. Photos stay on your machine; nothing is uploaded.
+The editor runs in WebAssembly. The standalone page keeps photos in browser storage.
 
 ## What works
 - **Persistent library** in the browser's storage for that site, with demo photos at first.
@@ -16,6 +16,13 @@ The same interface compiled to WebAssembly. Photos stay on your machine; nothing
 - **Export** downloads the file (JPEG, PNG, TIFF, WebP).
 - **File ▸ Back Up Library…** downloads a zip; **Restore Library from Backup…** reads one into a new library. Experimental: the library lives only in this browser, so back up.
 - Use **one tab** at a time; a second tab says the app is already open.
+
+## WebOS Files
+
+**Import photo** brings an original from Files into the catalog. Develop
+edits and ratings remain editable when you save the catalog as a ZIP and
+open it again with **Open catalog**. **Save As** writes a copy to a path you
+choose. WebOS accepts catalog backups and individual photos of up to 128 MiB.
 
 ## Limits
 - No screen reader support, no update check, no map tiles or online place lookup.

@@ -54,11 +54,6 @@ pub fn show_blocking(text: &str) {
         None => {
             let Ok(el) = doc.create_element("div") else { return };
             el.set_id("app_blocking");
-            let _ = el.set_attribute(
-                "style",
-                "position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:32px;\
-                 background:#1c1c1c;color:#e0e0e0;font:15px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:center;white-space:pre-line",
-            );
             if let Some(body) = doc.body() {
                 let _ = body.append_child(&el);
             }
@@ -96,7 +91,7 @@ const TAB_LOCK: &str = crate::legacy::TAB_LOCK;
 /// Hold the library lock for as long as this page lives (Web Locks API). `Some(true)`: ours;
 /// `Some(false)`: another tab of this site has it; `None`: the browser can't tell (no Web Locks, or
 /// it refused the request).
-pub async fn acquire_tab_lock() -> Option<bool> {
+pub async fn acquire_tab_lock(namespace: Option<&str>) -> Option<bool> {
     let nav = Reflect::get(&js_sys::global(), &"navigator".into()).ok()?;
     let locks = Reflect::get(&nav, &"locks".into()).ok().filter(|l| !l.is_undefined() && !l.is_null())?;
     let request: js_sys::Function = Reflect::get(&locks, &"request".into()).ok()?.dyn_into().ok()?;
@@ -110,7 +105,7 @@ pub async fn acquire_tab_lock() -> Option<bool> {
             if ours { js_sys::Promise::new(&mut |_, _| {}).into() } else { JsValue::NULL }
         });
         // a refused request never calls `cb`: settle with its error instead of waiting forever
-        match request.call3(&locks, &TAB_LOCK.into(), &opts, &cb) {
+        match request.call3(&locks, &namespace.unwrap_or(TAB_LOCK).into(), &opts, &cb) {
             Ok(pending) => {
                 let catch = Reflect::get(&pending, &"catch".into()).ok().and_then(|c| c.dyn_into::<js_sys::Function>().ok());
                 if let Some(catch) = catch {
@@ -154,14 +149,29 @@ pub fn download_blob(name: &str, blob: &web_sys::Blob) -> Result<(), String> {
 /// every original in storage, built entry by entry into the browser's memory (outside the wasm
 /// heap) and downloaded. `names`: content hash → the photo's file name.
 pub async fn backup(files: Files, backend: Backend, names: HashMap<String, String>) -> Result<(usize, f64), String> {
+    let (blob, originals) = archive(files, &backend, &names, None).await?;
+    let day: String = String::from(js_sys::Date::new_0().to_iso_string()).chars().take(10).collect();
+    download_blob(&format!("{}-library-backup-{day}.zip", lcc_brand::BINARY), &blob)?;
+    Ok((originals, blob.size()))
+}
+
+/// Use the same backup format for Files, with a bound on the total size and
+/// precisely the originals referenced by the editable catalog.
+pub async fn archive(
+    files: Files,
+    backend: &Backend,
+    names: &HashMap<String, String>,
+    files_limit: Option<f64>,
+) -> Result<(web_sys::Blob, usize), String> {
     let parts = js_sys::Array::new();
     let mut zip = ZipWriter::default();
     let mut bytes = 0f64;
     let mut add = |zip: &mut ZipWriter, name: &str, data: &[u8]| -> Result<(), String> {
         let header = zip.entry(name, data)?;
+        bytes += (header.len() + data.len()) as f64;
+        check_archive_size(bytes, files_limit)?;
         parts.push(&Uint8Array::from(&header[..]));
         parts.push(&Uint8Array::from(data));
-        bytes += (header.len() + data.len()) as f64;
         Ok(())
     };
     add(&mut zip, "README.txt", lcc_brand::fill(README).as_bytes())?;
@@ -171,32 +181,47 @@ pub async fn backup(files: Files, backend: Backend, names: HashMap<String, Strin
         }
     }
     let mut originals = 0;
-    for hash in backend.list("originals").await? {
+    let mut hashes = match files_limit {
+        Some(_) => names.keys().cloned().collect(),
+        None => backend.list("originals").await?,
+    };
+    hashes.sort_unstable();
+    for hash in hashes {
         if !valid_hash(&hash) {
             continue;
         }
+        let name = names.get(&hash).map_or("original", String::as_str);
         match backend.read(&storage_key(&hash)).await {
             Ok(Some(data)) => {
-                let name = names.get(&hash).map_or("original", String::as_str);
+                if files_limit.is_some() && crate::store::content_hash(&data) != hash {
+                    return Err(format!("the original for {name} is damaged"));
+                }
                 add(&mut zip, &original_entry(&hash, name), &data)?;
                 originals += 1;
             }
+            Ok(None) if files_limit.is_some() => return Err(format!("the original for {name} is missing")),
             Ok(None) => {}
             Err(e) => return Err(format!("reading an original from browser storage: {e}")),
         }
     }
     let tail = zip.finish()?;
+    check_archive_size(bytes + tail.len() as f64, files_limit)?;
     parts.push(&Uint8Array::from(&tail[..]));
     let opts = web_sys::BlobPropertyBag::new();
     opts.set_type("application/zip");
     let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &opts).map_err(|e| format!("{e:?}"))?;
-    let day: String = String::from(js_sys::Date::new_0().to_iso_string()).chars().take(10).collect();
-    download_blob(&format!("{}-library-backup-{day}.zip", lcc_brand::BINARY), &blob)?;
-    Ok((originals, bytes + tail.len() as f64))
+    Ok((blob, originals))
+}
+
+fn check_archive_size(bytes: f64, limit: Option<f64>) -> Result<(), String> {
+    if limit.is_some_and(|limit| bytes > limit) {
+        return Err("This catalog and its originals exceed the Files size limit.".into());
+    }
+    Ok(())
 }
 
 /// Bytes `start..end` of a picked file.
-async fn read_range(file: &web_sys::File, start: u64, end: u64) -> Result<Vec<u8>, String> {
+async fn read_range(file: &web_sys::Blob, start: u64, end: u64) -> Result<Vec<u8>, String> {
     let blob = file.slice_with_f64_and_f64(start as f64, end as f64).map_err(|e| format!("{e:?}"))?;
     let buf = JsFuture::from(blob.array_buffer()).await.map_err(|e| format!("{e:?}"))?;
     Ok(Uint8Array::new(&buf).to_vec())
@@ -205,34 +230,93 @@ async fn read_range(file: &web_sys::File, start: u64, end: u64) -> Result<Vec<u8
 /// Restore a backup into a new library folder (nothing in storage is deleted or overwritten),
 /// then point [`ACTIVE_LIBRARY`] at it. Returns the folder's name; the caller reloads the page.
 pub async fn restore(file: web_sys::File, backend: Backend) -> Result<String, String> {
+    let dir = stage_restore(&file, &backend, false).await?;
+    backend.write(ACTIVE_LIBRARY, dir.as_bytes()).await?;
+    Ok(dir)
+}
+
+/// Validate and store a new catalog. The caller switches the active pointer
+/// after checking that the editor may leave the current catalog.
+pub async fn stage_restore(file: &web_sys::Blob, backend: &Backend, portable: bool) -> Result<String, String> {
     let len = file.size() as u64;
-    let tail = read_range(&file, len - tail_len(len), len).await?;
+    let tail = read_range(file, len - tail_len(len), len).await?;
     let (cd_offset, cd_size) = find_central(&tail)?;
-    let cd = read_range(&file, cd_offset, cd_offset + cd_size).await?;
+    let cd = read_range(file, cd_offset, cd_offset + cd_size).await?;
     let entries = parse_central(&cd)?;
     if !entries.iter().any(|e| e.name == "library/catalog.snap" || e.name == "library/catalog.log") {
         return Err(format!("this isn't a {} library backup (no library/catalog files)", lcc_brand::DISPLAY_NAME));
     }
     let dir = restored_dir_name(js_sys::Date::now());
+    let result = write_restore(file, backend, &entries, &dir, portable).await;
+    if result.is_err() {
+        discard_restore(backend, &dir).await;
+    }
+    result.map(|()| dir)
+}
+
+pub async fn discard_restore(backend: &Backend, dir: &str) {
+    for name in LIBRARY_FILES {
+        if let Err(e) = backend.remove(&format!("{dir}/{name}")).await {
+            log::warn!("couldn't discard an unused catalog file: {e}");
+        }
+    }
+}
+
+async fn write_restore(
+    file: &web_sys::Blob,
+    backend: &Backend,
+    entries: &[crate::backup::ZipEntry],
+    dir: &str,
+    portable: bool,
+) -> Result<(), String> {
+    let files = Files::default();
+    let mut originals = std::collections::HashSet::new();
     let mut written = 0usize;
-    for (key, e) in restore_plan(&entries, &dir, len)? {
+    for (key, e) in restore_plan(entries, dir, file.size() as u64)? {
         // originals are named by their content: one already stored is the same file
-        if key.starts_with("originals/") && backend.exists(&key).await? {
+        if !portable && key.starts_with("originals/") && backend.exists(&key).await? {
             continue;
         }
-        let local = read_range(&file, e.header, e.header + 30).await?;
+        let local = read_range(file, e.header, e.header + 30).await?;
         let start = data_offset(e, &local)?;
-        let data = read_range(&file, start, start + e.size).await?;
+        let data = read_range(file, start, start + e.size).await?;
         verify(e, &data)?;
-        if let Some(hash) = key.strip_prefix("originals/") {
+        let hash = key.strip_prefix("originals/");
+        if let Some(hash) = hash {
             verify_original(e, hash, &data)?;
+            if portable {
+                originals.insert(hash.to_owned());
+            }
         }
         backend.write(&key, &data).await.map_err(|err| format!("storing {}: {err}", e.name))?;
+        if portable
+            && let Some((_, name)) = key.split_once('/')
+            && hash.is_none()
+        {
+            files.preload(name, data);
+        }
         written += 1;
     }
-    backend.write(ACTIVE_LIBRARY, dir.as_bytes()).await?;
+    if portable {
+        validate_catalog(files, &originals)?;
+    }
     log::info!("app: restored {written} files into {dir}");
-    Ok(dir)
+    Ok(())
+}
+
+fn validate_catalog(files: Files, originals: &std::collections::HashSet<String>) -> Result<(), String> {
+    let (_, catalog, report) = lcc_engine::catalog::journal::Journal::open(Box::new(files.store())).map_err(|e| e.to_string())?;
+    if report.created || report.failed != 0 || report.damaged.is_some() || !report.repaired.is_empty() {
+        return Err("The backup does not contain a complete, readable catalog.".into());
+    }
+    for photo in catalog.photos() {
+        if let lcc_engine::catalog::Source::File { path } = &photo.source
+            && !crate::store::hash_of_path(path).is_some_and(|hash| originals.contains(hash))
+        {
+            return Err(format!("The backup is missing the original for {}.", photo.file_name));
+        }
+    }
+    Ok(())
 }
 
 /// File ▸ Restore Library from Backup…: confirm, pick the zip, restore, reload.

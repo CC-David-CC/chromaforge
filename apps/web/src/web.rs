@@ -23,6 +23,9 @@ use crate::store::{Originals, content_hash, download_name, storage_key};
 use crate::wire::ThumbIndex;
 use crate::workers::{THUMB_INDEX, Workers};
 
+#[path = "workspace.rs"]
+mod workspace;
+
 /// The web picker's accept list, derived from the engine's import extensions (both
 /// cases) so no format the engine can import is silently filtered out of the dialog.
 fn accept_list() -> String {
@@ -75,6 +78,7 @@ struct Options {
     store: String,
     workers: Option<usize>,
     reset: bool,
+    namespace: Option<String>,
 }
 
 impl Options {
@@ -98,6 +102,7 @@ impl Options {
             store: if bench { "memory".into() } else { get("store").filter(|s| s == "idb" || s == "memory").unwrap_or_else(|| "opfs".into()) },
             workers: get("workers").and_then(|v| v.parse().ok()).map(|n: usize| n.min(crate::workers::MAX_WORKERS)),
             reset: get("reset").is_some(),
+            namespace: None,
         }
     }
 }
@@ -171,15 +176,28 @@ fn download(path: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn services(originals: Originals, backend: Option<Backend>, files: Files, frozen: Rc<Cell<bool>>, ctx: egui::Context) -> Services {
+fn services(
+    originals: Originals,
+    backend: Option<Backend>,
+    files: Files,
+    frozen: Rc<Cell<bool>>,
+    ctx: egui::Context,
+    requests: Option<workspace::Requests>,
+) -> Services {
     let (backup_backend, backup_files) = (backend.clone(), files);
     let restore_backend = backend.clone();
+    let backup_request = requests.clone();
+    let restore_request = requests.clone();
     Services {
         picker: None,
         dialog_errors: None,
         pick_display_profile: None,
         screen_profile: None,
         backup_library: Some(Box::new(move |session: &mut Session| {
+            if let Some(request) = &backup_request {
+                request.set(Some("save"));
+                return Ok(json!({"started": true}));
+            }
             let Some(b) = backup_backend.clone() else { return Err("nothing is stored in this browser session (?store=memory)".into()) };
             if let Some(why) = crate::backup::unsaved_refusal(session.unsaved()) {
                 return Err(why);
@@ -208,6 +226,10 @@ fn services(originals: Originals, backend: Option<Backend>, files: Files, frozen
             Ok(json!({"started": true}))
         })),
         restore_library: Some(Box::new(move |_session: &mut Session| {
+            if let Some(request) = &restore_request {
+                request.set(Some("open"));
+                return Ok(json!({"started": true}));
+            }
             let Some(b) = restore_backend.clone() else { return Err("nothing is stored in this browser session (?store=memory)".into()) };
             let frozen = frozen.clone();
             // once the backup is in place, stop saving the old library (the page reloads)
@@ -215,7 +237,11 @@ fn services(originals: Originals, backend: Option<Backend>, files: Files, frozen
             Ok(json!({"started": true}))
         })),
         pick_files: Some(Box::new(move || {
-            open_picker(originals.clone(), backend.clone(), ctx.clone());
+            if let Some(request) = &requests {
+                request.set(Some("import"));
+            } else {
+                open_picker(originals.clone(), backend.clone(), ctx.clone());
+            }
             Vec::new() // files arrive asynchronously and are imported on a later frame
         })),
         pick_denoise_model: None,
@@ -319,7 +345,7 @@ async fn boot(opts: Options) -> Boot {
     let backend = if opts.store == "memory" {
         None
     } else {
-        match Backend::open(opts.store == "idb").await {
+        match Backend::open(opts.store == "idb", opts.namespace.as_deref()).await {
             Ok(b) => Some(b),
             Err(e) => {
                 log::error!("no browser storage ({e}); this session won't be saved");
@@ -330,7 +356,7 @@ async fn boot(opts: Options) -> Boot {
     let files = Files::default();
     let mut index = ThumbIndex::default();
     let mut lib_dir = DEFAULT_LIBRARY_DIR.to_string();
-    let mut load_error = None;
+    let mut load_error = (opts.namespace.is_some() && backend.is_none()).then(|| "Account-scoped browser storage is unavailable.".to_owned());
     if let Some(b) = &backend {
         if opts.reset {
             // everything this site keeps in the browser, photos included: never without asking
@@ -432,6 +458,7 @@ struct WebApp {
     title: String,
     last_save: f64,
     ui_written: Vec<u8>,
+    workspace: Option<workspace::State>,
 }
 
 impl WebApp {
@@ -481,7 +508,7 @@ impl WebApp {
         if opts.bench && backend.is_none() && session.catalog.is_empty() {
             lcc_engine::demo::load(&mut session);
         }
-        if backend.is_some() {
+        if backend.is_some() && opts.namespace.is_none() {
             notice(&lcc_brand::fill(
                 "{app} in the browser is experimental. Your library is kept in this browser's storage: keep your original photos \
                  elsewhere and back up with File ▸ Back Up Library….",
@@ -491,8 +518,11 @@ impl WebApp {
         session.media.preview_capacity = 3;
         // nothing is saved while the stored library couldn't be read
         let frozen = Rc::new(Cell::new(read_failed));
-        let mut app = LccApp::new(session, services(originals.clone(), backend.clone(), files.clone(), frozen.clone(), cc.egui_ctx.clone()))
-            .with_chinese_font(chinese_font);
+        let workspace = opts.namespace.as_ref().map(|_| workspace::State::new(&files));
+        let requests = workspace.as_ref().map(|w| w.requests.clone());
+        let mut app =
+            LccApp::new(session, services(originals.clone(), backend.clone(), files.clone(), frozen.clone(), cc.egui_ctx.clone(), requests))
+                .with_chinese_font(chinese_font);
         // The page's control channel ([`request`]).
         let (control_tx, control_rx) = std::sync::mpsc::channel();
         CONTROL.with(|c| *c.borrow_mut() = Some(control_tx));
@@ -508,17 +538,8 @@ impl WebApp {
             cores.saturating_sub(1).clamp(1, 4)
         });
         let cache = app.session.media.rendered.clone();
-        let workers = (n > 0).then(|| {
-            Workers::start(
-                n,
-                backend.as_ref().map_or("memory", |b| b.kind()),
-                backend.clone(),
-                index,
-                &cache,
-                app.session.cache_bytes(),
-                cc.egui_ctx.clone(),
-            )
-        });
+        let workers = (n > 0)
+            .then(|| Workers::start(n, opts.namespace.as_deref(), backend.clone(), index, &cache, app.session.cache_bytes(), cc.egui_ctx.clone()));
         if let Some(w) = &workers {
             app.renderer.set_offload(Box::new(w.clone()));
         }
@@ -540,6 +561,7 @@ impl WebApp {
             title: String::new(),
             last_save: 0.0,
             ui_written,
+            workspace,
         }
     }
 
@@ -766,6 +788,10 @@ impl WebApp {
 }
 
 impl eframe::App for WebApp {
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         for text in safety::take_notices() {
             let now = ctx.input(|i| i.time);
@@ -851,6 +877,22 @@ fn install_browser_language() {
 /// Start the app with the separately fetched Simplified Chinese font (empty in font-free builds).
 #[wasm_bindgen]
 pub fn start(chinese_font: Vec<u8>) {
+    launch(chinese_font, Options::from_url());
+}
+
+/// Start a hosted editor in this Files workspace's separate browser storage.
+#[wasm_bindgen]
+pub fn start_workspace(chinese_font: Vec<u8>, scope: &str) -> Result<(), JsValue> {
+    if scope.len() != 64 || !scope.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return Err(js_sys::Error::new("Invalid Files workspace.").into());
+    }
+    let opts =
+        Options { namespace: Some(format!("{}-webos-{scope}", lcc_brand::BINARY)), bench: false, reset: false, store: "opfs".into(), workers: None };
+    launch(chinese_font, opts);
+    Ok(())
+}
+
+fn launch(chinese_font: Vec<u8>, opts: Options) {
     eframe::WebLogger::init(log::LevelFilter::Info).ok();
     safety::install_panic_hook();
     install_browser_language();
@@ -865,14 +907,19 @@ pub fn start(chinese_font: Vec<u8>) {
     if chinese_font.is_empty() {
         log::warn!("app: no Simplified Chinese font supplied; Chinese-only glyphs will show as boxes");
     }
-    let opts = Options::from_url();
     wasm_bindgen_futures::spawn_local(async move {
         // one tab per library: two would each keep their own copy and overwrite each other's saves
-        if opts.store != "memory" && safety::acquire_tab_lock().await == Some(false) {
+        let hosted = opts.namespace.is_some();
+        let lock = if opts.store == "memory" { None } else { safety::acquire_tab_lock(opts.namespace.as_deref()).await };
+        if lock == Some(false) {
             safety::show_blocking(&lcc_brand::fill(
                 "{app} is already open in another tab or window of this browser.\n\n\
                  Switch to that tab, or close it and reload this page. (Two tabs would overwrite each other's changes.)",
             ));
+            return;
+        }
+        if hosted && lock != Some(true) {
+            safety::show_blocking("This browser could not lock the Files workspace for editing.");
             return;
         }
         let Some(canvas) = window()
@@ -888,6 +935,9 @@ pub fn start(chinese_font: Vec<u8>) {
         let r = runner.start(canvas, eframe::WebOptions::default(), Box::new(move |cc| Ok(Box::new(WebApp::new(cc, boot, chinese_font))))).await;
         match r {
             Ok(()) => {
+                if hosted {
+                    workspace::register(runner);
+                }
                 if let Some(el) = window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("app_loading")) {
                     el.remove();
                 }
