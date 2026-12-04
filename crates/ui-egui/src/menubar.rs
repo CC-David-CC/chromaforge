@@ -325,6 +325,9 @@ pub(crate) fn selection_deleted(app: &LccApp) -> bool {
 /// Items only some hosts have are left out of the others' menus (the web build's library backup);
 /// Restore and Delete Permanently replace Delete for photos in Recently Deleted.
 fn host_supports(app: &LccApp, id: &str) -> bool {
+    if !crate::links::offered(app, id) {
+        return false;
+    }
     match id {
         "file.backupLibrary" => app.services.backup_library.is_some(),
         // the desktop's backup into the library's backup folder; a host with a backup of its own
@@ -2087,6 +2090,19 @@ mod tests {
         assert!(saved.is_some(), "preset saved");
         let o = lcc_engine::export::ExportOptions::from_json(&saved.unwrap().0.params);
         assert_eq!(o.watermark.map(|w| w.text).as_deref(), Some("© Test Watermark"));
+    }
+
+    #[test]
+    fn hosted_workspace_keeps_help_local_and_omits_project_actions() {
+        let mut app = app();
+        app.workspace_hosted = true;
+        for action in ["app.github", "app.discord", "app.website", "app.feedback", "app.checkForUpdates", "app.installUpdate"] {
+            assert!(!host_supports(&app, action));
+            assert!(crate::menus::menu_entries(&app).iter().all(|entry| entry.id != action));
+        }
+        run_item(&mut app, "app.help", Value::Null).unwrap();
+        assert!(app.help.open);
+        assert!(host_supports(&app, "app.about"));
     }
 
     #[test]

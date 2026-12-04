@@ -816,6 +816,8 @@ pub struct LccApp {
     pub slowest_frame: Option<SlowFrame>,
     /// macOS: the host draws the traffic lights over our top bar.
     pub integrated_titlebar: bool,
+    /// A desktop workspace supplies Files and manages this embedded build.
+    pub workspace_hosted: bool,
     /// The host installed a native menu bar (no in-window menus then).
     pub native_menu: bool,
     /// Shortcuts the native menu bar currently handles (`Cmd+Z`, `G`…): the egui shortcut handler
@@ -1265,6 +1267,7 @@ impl LccApp {
             caches: Caches::default(),
             integrated_titlebar: false,
             native_menu: false,
+            workspace_hosted: false,
             native_shortcuts: Default::default(),
             recording_shortcut: None,
             text_focus: false,

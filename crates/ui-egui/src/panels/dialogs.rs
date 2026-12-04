@@ -1513,6 +1513,7 @@ pub fn show(app: &mut LccApp, ctx: &egui::Context) {
                         "MIT AND Apache-2.0. Fonts: {} (OFL). Icons: original.",
                         crate::theme::font_credits(app.chinese_font.is_some())
                     ));
+                    if !app.workspace_hosted {
                     ui.add_space(10.0);
                     for (id, label, url) in [
                         ("website", "{app} website", crate::links::APP_PAGE),
@@ -1527,6 +1528,7 @@ pub fn show(app: &mut LccApp, ctx: &egui::Context) {
                         if r.clicked() {
                             let _ = crate::links::open(app, url);
                         }
+                    }
                     }
                 }
                 Dialog::Shortcuts => crate::panels::keymap::body(app, ui, &t),

@@ -523,6 +523,7 @@ impl WebApp {
         let mut app =
             LccApp::new(session, services(originals.clone(), backend.clone(), files.clone(), frozen.clone(), cc.egui_ctx.clone(), requests))
                 .with_chinese_font(chinese_font);
+        app.workspace_hosted = workspace.is_some();
         // The page's control channel ([`request`]).
         let (control_tx, control_rx) = std::sync::mpsc::channel();
         CONTROL.with(|c| *c.borrow_mut() = Some(control_tx));

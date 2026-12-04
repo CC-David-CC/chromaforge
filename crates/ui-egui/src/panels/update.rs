@@ -95,6 +95,10 @@ pub fn body(app: &mut LccApp, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new(platform).font(t.font(11.5)).color(t.text_dim));
     });
 
+    if app.workspace_hosted {
+        return;
+    }
+
     if !supported {
         ui.add_space(6.0);
         ui.label(

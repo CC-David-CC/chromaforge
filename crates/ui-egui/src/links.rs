@@ -20,6 +20,15 @@ pub const LINKS: &[(&str, &str, &str)] = &[
     ("app.feedback", "Send Feedback…", FEEDBACK),
     ("app.discord", "Join the Discord", DISCORD),
 ];
+/// Project and release actions that the surrounding desktop manages for a hosted workspace.
+pub fn offered(app: &crate::LccApp, id: &str) -> bool {
+    !app.workspace_hosted
+        || !matches!(
+            id,
+            "app.website" | "app.github" | "app.discord" | "app.feedback" | "app.openReleasePage" | "app.checkForUpdates" | "app.installUpdate"
+        )
+}
+
 /// The URL behind a link command id.
 pub fn url_of(cmd: &str) -> Option<&'static str> {
     LINKS.iter().find(|(id, _, _)| *id == cmd).map(|(_, _, u)| *u)

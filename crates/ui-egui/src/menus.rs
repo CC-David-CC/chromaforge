@@ -3600,6 +3600,7 @@ pub fn run_ui_command(app: &mut LccApp, id: &str, p: &Value) -> Option<Result<Va
         "app.showInFinder" => show_in_finder(app),
         "app.showInFolders" => show_in_folders(app, p.get("id").and_then(Value::as_u64).map(lcc_catalog::PhotoId)),
         "app.openLogFolder" => open_log_folder(app),
+        "app.help" if app.workspace_hosted => crate::help_overlay::run(app, &json!({"show": true})),
         "app.website" | "app.github" | "app.help" | "app.feedback" | "app.discord" => {
             let url = crate::links::url_of(id).unwrap_or(crate::links::APP_PAGE);
             crate::links::open(app, url)
@@ -3746,7 +3747,7 @@ pub struct MenuEntry {
 /// The flattened menu model (UI commands + engine commands with menu paths).
 pub fn menu_entries(app: &LccApp) -> Vec<MenuEntry> {
     let mut v: Vec<MenuEntry> = ui_commands()
-        .filter(|c| !c.3.is_empty())
+        .filter(|c| !c.3.is_empty() && crate::links::offered(app, c.0))
         .map(|(id, label, _, m)| MenuEntry {
             id: id.to_string(),
             label: label.to_string(),
