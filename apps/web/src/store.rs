@@ -161,6 +161,10 @@ impl Originals {
         let (l, p) = self.hooks();
         session.media.file_loader = Some(l);
         session.media.file_probe = Some(p);
+        let bytes = self.clone();
+        session.media.file_bytes = Some(Arc::new(move |path| {
+            bytes.get(path).map(|data| data.to_vec()).ok_or_else(|| format!("{path}: the original is still loading from browser storage"))
+        }));
         let s = self.clone();
         session.media.preview_loader =
             Some(Arc::new(move |path: &str, max_edge: usize| lcc_engine::files::embedded_preview_srgb(&s.get(path)?, max_edge)));
@@ -233,6 +237,7 @@ mod tests {
         assert_eq!((p.width, p.height), (40, 30));
         assert_eq!(p.file_name, "tiny.png");
         assert_eq!(p.content_hash.as_deref(), Some(hash.as_str()), "storage key = catalog content hash");
+        assert_eq!(session.execute("photo.fujiRecipe", &json!({"id": id.0})).unwrap(), json!({"present": false}));
         let out = session.render_now(id, 20, 20).unwrap();
         assert_eq!(out.image.width, 20);
     }
