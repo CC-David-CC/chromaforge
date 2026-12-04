@@ -161,6 +161,8 @@ impl Originals {
         let (l, p) = self.hooks();
         session.media.file_loader = Some(l);
         session.media.file_probe = Some(p);
+        let originals = self.clone();
+        session.media.file_bytes_ready = Some(Arc::new(move |path| originals.get(path).is_some()));
         let bytes = self.clone();
         session.media.file_bytes = Some(Arc::new(move |path| {
             bytes.get(path).map(|data| data.to_vec()).ok_or_else(|| format!("{path}: the original is still loading from browser storage"))
@@ -229,7 +231,12 @@ mod tests {
         store.install(&mut session);
         let bytes = png_bytes(40, 30);
         let hash = content_hash(&bytes);
-        let path = store.added("tiny.png", &hash, bytes.into());
+        let path = original_path(&hash, "tiny.png");
+        let ready = session.media.file_bytes_ready.as_ref().unwrap();
+        assert!(!ready(&path));
+        assert_eq!(store.take_wanted(), vec![hash.clone()]);
+        assert_eq!(store.added("tiny.png", &hash, bytes.into()), path);
+        assert!(ready(&path));
         assert_eq!(store.take_pending(), vec![path.clone()]);
         let r = session.execute("library.import", &json!({"paths": [path]})).unwrap();
         let id = lcc_engine::catalog::PhotoId(r["imported"][0].as_u64().unwrap());

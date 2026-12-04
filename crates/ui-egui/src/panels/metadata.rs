@@ -728,7 +728,7 @@ pub(crate) fn focus_text(f: Option<&lcc_meta::FocusPoint>) -> Option<String> {
 /// (the preview-only notice heads the panel, see [`show`]).
 fn extras(app: &mut LccApp, ui: &mut egui::Ui, p: &Photo) {
     let t = Tokens::get(ui.ctx());
-    recipe_card(app, ui, p.id);
+    recipe_card(app, ui, p);
     if let Some(name) = p.virtual_copy_name() {
         let of = p
             .copy_of
@@ -818,12 +818,20 @@ fn load_recipe(app: &mut LccApp, id: PhotoId) -> RecipeCache {
 }
 
 /// The Fujifilm film recipe card (only for photos whose MakerNote carries one).
-fn recipe_card(app: &mut LccApp, ui: &mut egui::Ui, id: PhotoId) {
+fn recipe_card(app: &mut LccApp, ui: &mut egui::Ui, photo: &Photo) {
+    let id = photo.id;
     let key = egui::Id::new("info-fuji-recipe");
     let cached: Option<RecipeCache> = ui.data(|d| d.get_temp(key));
     let cache = if let Some(c) = cached.filter(|c| c.id == id.0) {
         c
     } else {
+        if let lcc_catalog::Source::File { path } = &photo.source
+            && let Some(ready) = &app.session.media.file_bytes_ready
+            && !ready(path)
+        {
+            // The web host requests a repaint when the original arrives.
+            return;
+        }
         let loaded = load_recipe(app, id);
         ui.data_mut(|d| d.insert_temp(key, loaded.clone()));
         loaded

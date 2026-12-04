@@ -191,6 +191,9 @@ fn source_edge_needed(p: &Photo, settings: &DevelopSettings, apply_crop: bool, o
 /// Decodes a file into a linear Rec.2020 image no larger than `max_edge` (set by the app).
 pub type FileLoader = Arc<dyn Fn(&str, usize, LoadOptions) -> Result<(Rgb32f, SourceInfo), String> + Send + Sync>;
 
+/// Reports whether the original bytes of a catalog file are ready for a synchronous reader.
+pub type FileBytesReady = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// The photo's settings a decode depends on: decoded sources are cached with them ([`DecodedSource::options`]) and
 /// decoded again when they change.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -698,6 +701,9 @@ pub struct MediaCache {
     pub preview_loader: Option<PreviewLoader>,
     /// Reads a photo file's bytes (Photo Merge); `None` = the local file system.
     pub file_bytes: Option<crate::merge::ByteReader>,
+    /// On hosts that hydrate originals asynchronously, request the file and report whether a
+    /// synchronous metadata query can read it. Native files are read directly.
+    pub file_bytes_ready: Option<FileBytesReady>,
     /// The library's smart previews folder (originals offline: render from the proxy).
     pub smart_dir: Option<std::path::PathBuf>,
     /// Whether originals (and smart previews) are on disk: cached and checked off the UI thread
@@ -797,6 +803,7 @@ impl Default for MediaCache {
             file_probe: None,
             preview_loader: None,
             file_bytes: None,
+            file_bytes_ready: None,
             smart_dir: None,
             availability: Default::default(),
             scenes: Vec::new(),
