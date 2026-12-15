@@ -19,6 +19,14 @@ function baseName(path) {
   return path.split('/').at(-1);
 }
 
+// Fit the editor's native menus, controls and image area into compact windows.
+// A zero here means that the desktop temporarily hid or minimized the window.
+export function fittedSize(width, height) {
+  if (!(width >= 1 && height >= 1 && Number.isFinite(width + height))) return null;
+  const scale = Math.min(1, width / 620, height / 510);
+  return {width: Math.round(width / scale), height: Math.round(height / scale), scale};
+}
+
 export function mount(host) {
   const owner = host.storage.workspaceOwner();
   const session = host.session();
@@ -30,10 +38,27 @@ export function mount(host) {
   const view = create('iframe', {className:'binary-studio-native', title:'Photo catalog'});
   const status = create('p', {className:'binary-studio-status', textContent:'Opening photo catalog…'});
   status.setAttribute('role', 'status');
-  element.append(styles, tools, view, status);
+  const stage = create('div');
+  Object.assign(stage.style, {position:'relative', overflow:'hidden'});
+  Object.assign(view.style, {position:'absolute', top:'0', left:'0', transformOrigin:'top left'});
+  stage.append(view);
+  element.append(styles, tools, stage, status);
   let context, scope, bridge, binding, pending, unregister, poll;
   let initialized = false;
   let paused = false;
+
+  let compact = false;
+  const narrowActions = [];
+  const sizing = new ResizeObserver(([{contentRect: {width, height}}]) => {
+    const size = fittedSize(width, height);
+    if (!size) return;
+    compact = width < 800 || height < 470;
+    for (const button of narrowActions) button.hidden = !compact;
+    Object.assign(view.style, {
+      width:size.width + 'px', height:size.height + 'px', transform:'scale(' + size.scale + ')',
+    });
+  });
+  sizing.observe(stage);
 
   function check() {
     if (signal.aborted || host.signal?.aborted || session !== host.session() ||
@@ -67,6 +92,31 @@ export function mount(host) {
     });
   }
 
+  // Use the same module, panel and export commands as the native editor.
+  async function develop(showTools, automatic = false) {
+    const editor = bridge;
+    let {ui} = await editor.request('ui.inspect', {});
+    check();
+    if (ui.module !== 'develop') {
+      if (automatic) return;
+      await editor.command('module.develop', '{}');
+      ({ui} = await editor.request('ui.inspect', {}));
+      check();
+    }
+    const visible = ui.rightEdge && !ui.rightCollapsed && ui.right !== 'none';
+    if (visible !== showTools) await editor.command('view.rightPanel', '{}');
+    if (!automatic) notify(showTools ? 'Adjust the photo using the right panel.' : 'Photo view');
+  }
+
+  async function exportPhoto() {
+    const {export: settings} = await bridge.request('ui.inspect', {});
+    check();
+    // Browser downloads need a logical folder, even though no native picker is available.
+    if (!settings.last?.dir) await bridge.command('app.exportFolder', '{"dir":"Downloads"}');
+    await bridge.command('module.export', '{}');
+    notify('Choose export settings, then Export. Your browser handles the download.');
+  }
+
   async function startEditor(identity) {
     const url = new URL('./native/index.html', import.meta.url);
     url.searchParams.set('workspace', scope);
@@ -84,6 +134,7 @@ export function mount(host) {
           const project = editor.project_identity();
           if (identity && project !== identity) throw Error('The restored catalog could not be loaded.');
           bridge = editor;
+          if (compact) await develop(false, true);
           return;
         }
       }
@@ -135,6 +186,7 @@ export function mount(host) {
     const name = baseName(path);
     const added = await bridge.import_photo(name, new Uint8Array(file.data));
     check();
+    if (compact && added) await develop(false, true);
     notify(added ? 'Imported ' + name : name + ' is already in the catalog.');
   }
 
@@ -166,11 +218,16 @@ export function mount(host) {
   }
 
   const actions = {open, import:importPhoto, save:() => save(false), 'save-as':() => save(true)};
-  for (const [label, action] of [
+  for (const [label, action, smallOnly] of [
     ['Open catalog', open], ['Import photo', importPhoto], ['Save', actions.save], ['Save As', actions['save-as']],
+    ['Photo', () => develop(false), true], ['Adjust', () => develop(true), true], ['Export photo', exportPhoto],
   ]) {
     const button = create('button', {type:'button', textContent:label});
     button.addEventListener('click', () => invoke(action), {signal});
+    if (smallOnly) {
+      button.hidden = true;
+      narrowActions.push(button);
+    }
     tools.append(button);
   }
   controls();
@@ -221,6 +278,7 @@ export function mount(host) {
         host.ui.confirm('Close with catalog changes that have not been saved in Files?', {confirmLabel:'Close', signal});
     },
     dispose() {
+      sizing.disconnect();
       abort.abort();
       clearInterval(poll);
       unregister?.();

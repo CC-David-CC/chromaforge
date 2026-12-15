@@ -17,6 +17,21 @@ try {
   if (workspace === null) {
     bindings.start(font);
   } else {
+    // In a minimized desktop window ResizeObserver can report 0 × 0 even
+    // when the iframe has a CSS minimum size. eframe computes invalid bounds
+    // at that size. Keep its last drawable frame until the next visible resize.
+    // This is scoped to this editor's iframe and its single canvas.
+    const canvas = document.getElementById('app_canvas');
+    const Observer = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class extends Observer {
+      constructor(callback) {
+        super((entries, observer) => {
+          const drawable = entries.filter(({target, contentRect}) =>
+            target !== canvas || (contentRect.width > 0 && contentRect.height > 0));
+          if (drawable.length) callback(drawable, observer);
+        });
+      }
+    };
     bindings.start_workspace(font, workspace);
     globalThis.wasmBindings = bindings;
   }
