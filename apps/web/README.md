@@ -33,3 +33,12 @@ WebOS packages `apps/web/webos.mjs` as `index.mjs` and
 `apps/web/start.js` as `native/start.js`. The resize and layout fixes
 use the existing WebAssembly module. From the repository root run
 `node --experimental-vm-modules --test apps/web/webos.test.mjs` to check these browser adapters.
+
+### Opening a catalog after export
+
+When a saved workspace still identifies Export as its last panel,
+LightCraft opens the photo in Develop. Other saved modules keep their
+selection. To check this, export a black-and-white edit, save the catalog
+while Export is visible, then close and reopen the ZIP through Files.
+Confirm that the edited image is visible, the catalog is clean and the
+original is still in the archive. Repeat in a narrow window.

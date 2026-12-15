@@ -98,11 +98,14 @@ export function mount(host) {
     let {ui} = await editor.request('ui.inspect', {});
     check();
     if (ui.module !== 'develop') {
-      if (automatic) return;
+      // Export is a transient task. A save just after leaving it may still
+      // capture that panel while the native editor persists the view.
+      if (automatic && ui.module !== 'export') return;
       await editor.command('module.develop', '{}');
       ({ui} = await editor.request('ui.inspect', {}));
       check();
     }
+    if (automatic && !compact) return;
     const visible = ui.rightEdge && !ui.rightCollapsed && ui.right !== 'none';
     if (visible !== showTools) await editor.command('view.rightPanel', '{}');
     if (!automatic) notify(showTools ? 'Adjust the photo using the right panel.' : 'Photo view');
@@ -134,7 +137,7 @@ export function mount(host) {
           const project = editor.project_identity();
           if (identity && project !== identity) throw Error('The restored catalog could not be loaded.');
           bridge = editor;
-          if (compact) await develop(false, true);
+          if (compact || identity) await develop(false, true);
           return;
         }
       }
