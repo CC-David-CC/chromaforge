@@ -32,4 +32,4 @@ and desktop color accuracy were outside these checks.
 WebOS packages `apps/web/webos.mjs` as `index.mjs` and
 `apps/web/start.js` as `native/start.js`. The resize and layout fixes
 use the existing WebAssembly module. From the repository root run
-`node --test apps/web/webos.test.mjs` to check these browser adapters.
+`node --experimental-vm-modules --test apps/web/webos.test.mjs` to check these browser adapters.
